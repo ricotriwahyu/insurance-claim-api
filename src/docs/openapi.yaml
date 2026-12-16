@@ -1,0 +1,387 @@
+openapi: 3.0.3
+info:
+  title: Insurance Claim API
+  version: 1.0.0
+  description: |
+    REST API for insurance policies and the claim lifecycle.
+
+    **Roles:** `customer` (policy holder), `agent` (reviews claims), `admin` (full access).
+
+    **Claim workflow:** `submitted → under_review → approved → paid`, with
+    `submitted → cancelled` and `under_review → rejected` as exits.
+
+    Demo accounts after `npm run seed` use the password `Password123!`:
+    `admin@demo.local`, `agent@demo.local`, `budi@demo.local`, `sari@demo.local`.
+servers:
+  - url: http://localhost:3000
+tags:
+  - name: Auth
+  - name: Users
+  - name: Policies
+  - name: Claims
+  - name: Reports
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+  responses:
+    Error:
+      description: Error response
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [customer, agent, admin] }
+        created_at: { type: string }
+    AuthResult:
+      type: object
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        token: { type: string }
+    Policy:
+      type: object
+      properties:
+        id: { type: integer }
+        policy_number: { type: string, example: POL-20261216-4F9A2C }
+        holder_id: { type: integer }
+        product: { type: string, enum: [health, vehicle, property, life, travel] }
+        sum_insured: { type: integer, example: 100000000 }
+        premium: { type: integer, example: 450000 }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        status: { type: string, enum: [active, lapsed, cancelled] }
+    Claim:
+      type: object
+      properties:
+        id: { type: integer }
+        claim_number: { type: string, example: CLM-20261216-9B1E07 }
+        policy_id: { type: integer }
+        claimant_id: { type: integer }
+        incident_date: { type: string, format: date }
+        description: { type: string }
+        amount_claimed: { type: integer }
+        amount_approved: { type: integer, nullable: true }
+        status: { type: string, enum: [submitted, under_review, approved, rejected, paid, cancelled] }
+        created_at: { type: string }
+        updated_at: { type: string }
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      tags: [Auth]
+      summary: Health check
+      security: []
+      responses:
+        '200': { description: Service is up }
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a customer account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, example: Rina Wijaya }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        '201':
+          description: Registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and receive a JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, example: agent@demo.local }
+                password: { type: string, example: Password123! }
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResult' }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      responses:
+        '200': { description: The authenticated user }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/users:
+    get:
+      tags: [Users]
+      summary: List users (agent, admin)
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string, enum: [customer, agent, admin] }
+      responses:
+        '200': { description: Users }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Users]
+      summary: Create an agent or admin account (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, role]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                role: { type: string, enum: [agent, admin] }
+      responses:
+        '201': { description: Created }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/policies:
+    get:
+      tags: [Policies]
+      summary: List policies (customers only see their own)
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, lapsed, cancelled] }
+        - name: product
+          in: query
+          schema: { type: string, enum: [health, vehicle, property, life, travel] }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Paged list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Policy' }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+    post:
+      tags: [Policies]
+      summary: Issue a policy (agent, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [holderId, product, sumInsured, premium, startDate, endDate]
+              properties:
+                holderId: { type: integer }
+                product: { type: string, enum: [health, vehicle, property, life, travel] }
+                sumInsured: { type: integer, example: 100000000 }
+                premium: { type: integer, example: 450000 }
+                startDate: { type: string, format: date }
+                endDate: { type: string, format: date }
+      responses:
+        '201': { description: Created }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/policies/{id}:
+    get:
+      tags: [Policies]
+      summary: Get a policy
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Policy }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/policies/{id}/status:
+    patch:
+      tags: [Policies]
+      summary: Change policy status (admin)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, lapsed, cancelled] }
+      responses:
+        '200': { description: Updated }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/claims:
+    get:
+      tags: [Claims]
+      summary: List claims (customers only see their own)
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [submitted, under_review, approved, rejected, paid, cancelled] }
+        - name: policyId
+          in: query
+          schema: { type: integer }
+        - name: from
+          in: query
+          description: Incident date from (YYYY-MM-DD)
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          description: Incident date to (YYYY-MM-DD)
+          schema: { type: string, format: date }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200': { description: Paged list }
+    post:
+      tags: [Claims]
+      summary: Submit a claim
+      description: |
+        The policy must be active, the incident date must be inside the coverage
+        period and not in the future, and the amount cannot exceed the sum insured.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [policyId, incidentDate, description, amountClaimed]
+              properties:
+                policyId: { type: integer }
+                incidentDate: { type: string, format: date }
+                description: { type: string, minLength: 10 }
+                amountClaimed: { type: integer, example: 5000000 }
+      responses:
+        '201':
+          description: Submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Claim' }
+        '400': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/claims/{id}:
+    get:
+      tags: [Claims]
+      summary: Claim detail with documents, status history and next allowed statuses
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Claim detail }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/claims/{id}/status:
+    patch:
+      tags: [Claims]
+      summary: Move a claim through the workflow
+      description: |
+        | From | To | Roles |
+        |---|---|---|
+        | submitted | under_review | agent, admin |
+        | submitted | cancelled | customer (owner), admin |
+        | under_review | approved | agent, admin (needs `amountApproved`) |
+        | under_review | rejected | agent, admin (needs `note`) |
+        | approved | paid | admin |
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [under_review, approved, rejected, paid, cancelled] }
+                note: { type: string }
+                amountApproved: { type: integer }
+      responses:
+        '200': { description: Updated }
+        '400': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/claims/{id}/documents:
+    post:
+      tags: [Claims]
+      summary: Upload supporting documents (PDF, JPEG, PNG; max 5 files)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                documents:
+                  type: array
+                  items: { type: string, format: binary }
+      responses:
+        '201': { description: Uploaded }
+        '400': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/reports/summary:
+    get:
+      tags: [Reports]
+      summary: Claim statistics (agent, admin)
+      responses:
+        '200': { description: Summary numbers }
+        '403': { $ref: '#/components/responses/Error' }
